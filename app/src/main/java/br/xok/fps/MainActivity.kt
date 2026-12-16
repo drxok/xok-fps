@@ -86,7 +86,7 @@ class MainActivity : Activity() {
         loadApps(spinner)
 
         root.addView(text("Mostrar na bolinha", 16f))
-        for ((k, label) in listOf("cpu" to "CPU", "gpu" to "GPU", "freq" to "Frequência da CPU e GPU", "cores" to "Frequência por núcleo da CPU", "ram" to "RAM", "temp" to "Temperatura")) {
+        for ((k, label) in listOf("cpu" to "CPU", "gpu" to "GPU", "freq" to "Frequência da CPU e GPU", "cores" to "Frequência por núcleo da CPU", "ram" to "RAM", "temp" to "Temperatura", "api" to "API gráfica (Vulkan/OpenGL) e engine")) {
             val cb = CheckBox(this)
             cb.text = label
             cb.setTextColor(Color.WHITE)

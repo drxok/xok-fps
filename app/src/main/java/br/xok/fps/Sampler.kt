@@ -18,6 +18,7 @@ data class Sample(
     val tempC: Float,
     val cpuMhz: List<Int> = emptyList(),
     val gpuMhz: Int = 0,
+    val api: String = "",
     val ok: Boolean = true,
 )
 
@@ -36,6 +37,63 @@ class Sampler(private val context: Context) {
     private var searchWait = 3
     private var zeroTicks = 0
     private var last: Sample? = null
+    private var apiPid = ""
+    private var apiText = ""
+    private var apiTries = 0
+
+    /** Lista as bibliotecas gráficas/engine carregadas pelo processo do jogo. */
+    private fun gfxLibs(pid: String): List<String> {
+        if (pid.isEmpty()) return emptyList()
+        val out = RootShell.run(
+            "grep -E 'libvulkan|vulkan\\.|libGLES|libEGL|libANGLE|libdawn|libunity|libil2cpp|libUE4|libUnreal|libgodot|libgdx|libcocos|libflutter|libyoyo|libSDL|libmonogame|libhwui' /proc/$pid/maps 2>/dev/null | awk '{print \$6}' | sed 's#.*/##' | sort -u"
+        )
+        return out.lines().map { it.trim() }.filter { it.endsWith(".so") }
+    }
+
+    /** Deduz a API gráfica (Vulkan / OpenGL ES) e a engine pelas bibliotecas carregadas. */
+    private fun classify(libs: List<String>): String {
+        if (libs.isEmpty()) return ""
+        fun has(p: String) = libs.any { it.contains(p, true) }
+        val vulkan = has("libvulkan")
+        val gl = has("libGLES") || has("libEGL")
+        val api = when {
+            has("libdawn") -> "WebGPU/Dawn"
+            vulkan -> "Vulkan"
+            gl -> "OpenGL ES"
+            else -> ""
+        }
+        val engine = when {
+            has("libunity") || has("libil2cpp") -> "Unity"
+            has("libUE4") || has("libUnreal") -> "Unreal"
+            has("libgodot") -> "Godot"
+            has("libyoyo") -> "GameMaker"
+            has("libgdx") -> "libGDX"
+            has("libcocos") -> "Cocos"
+            has("libflutter") -> "Flutter"
+            has("libSDL") -> "SDL"
+            else -> ""
+        }
+        return listOf(api, engine).filter { it.isNotEmpty() }.joinToString(" · ")
+    }
+
+    private fun detectApi(pid: String): String {
+        if (pid.isEmpty()) {
+            apiPid = ""
+            apiText = ""
+            return ""
+        }
+        if (pid != apiPid) {
+            apiPid = pid
+            apiText = ""
+            apiTries = 0
+        }
+        // o jogo carrega a API aos poucos: continua tentando por um tempo
+        if ((apiText.isEmpty() || !apiText.contains("Vulkan")) && apiTries < 30) {
+            if (apiText.isEmpty() || apiTries % 5 == 0) apiText = classify(gfxLibs(pid)).ifEmpty { apiText }
+            apiTries++
+        }
+        return apiText
+    }
 
     /** Todos os intervalos entre quadros da sessão, para o 1% low geral. */
     val all = LongList()
@@ -131,6 +189,9 @@ class Sampler(private val context: Context) {
         val one = sample(fixed)
         sb.append("\nUma leitura (${System.currentTimeMillis() - t1} ms): ok=${one.ok} fps=${one.fps} cpu=${one.cpu}% gpu=${one.gpu}% ")
         sb.append("ram=${one.ramUsedMb}/${one.ramTotalMb}MB cpuMHz=${one.cpuMhz} gpuMHz=${one.gpuMhz}\n")
+        val dpid = RootShell.run("pidof $pkg | cut -d' ' -f1").trim()
+        val libs = gfxLibs(dpid)
+        sb.append("API gráfica: ${classify(libs).ifEmpty { "não detectada" }}\nBibliotecas: ${libs.joinToString(" ")}\n")
         sb.append("kgsl: ${RootShell.run("ls /sys/class/kgsl/kgsl-3d0 2>&1 | head -30").replace("\n", " ").take(300)}\n")
         sb.append("devfreq: ${RootShell.run("ls /sys/class/devfreq 2>&1").replace("\n", " ").take(200)}\n")
         sb.append("gpubusy: ${RootShell.run("cat /sys/class/kgsl/kgsl-3d0/gpubusy 2>&1").trim().take(80)}\n")
@@ -293,6 +354,7 @@ class Sampler(private val context: Context) {
             lastPid = ""
             lastProcTicks = 0L
         }
+        val api = detectApi(pid)
         val gameRam = (Regex("\\d+").find(part(5))?.value?.toLongOrNull() ?: 0L) / 1024
 
         // frequências
@@ -318,6 +380,7 @@ class Sampler(private val context: Context) {
             tempC = temp,
             cpuMhz = cpuMhz,
             gpuMhz = gpuMhz,
+            api = api,
         )
         last = result
         return result

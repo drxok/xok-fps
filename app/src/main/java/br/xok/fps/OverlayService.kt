@@ -235,6 +235,7 @@ class OverlayService : Service() {
             }
             if (Cfg.flag(this, "temp")) l3.add("${"%.0f".format(s.tempC)}°C")
             if (l3.isNotEmpty()) sb.append("\n").append(l3.joinToString("  "))
+            if (Cfg.flag(this, "api") && s.api.isNotEmpty()) sb.append("\n").append(s.api)
         }
         tv.text = sb.toString()
     }
