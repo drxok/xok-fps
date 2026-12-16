@@ -51,6 +51,16 @@ jobs:
           name: xok-fps-apk
           path: out/xok-fps.apk
 
+      - name: Publicar na Release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ultima --cleanup-tag -y || true
+          gh release create ultima out/xok-fps.apk --target "$GITHUB_SHA" --latest \
+            --title "Xok FPS - última versão" \
+            --notes "APK mais recente, gerado automaticamente. Commit: $(git log -1 --pretty=%s)"
+
       - name: Registrar falha
         if: failure()
         env:
