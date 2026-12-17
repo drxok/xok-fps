@@ -50,6 +50,14 @@ class Sampler(private val context: Context) {
         return out.lines().map { it.trim() }.filter { it.endsWith(".so") }
     }
 
+    /** Sem root o shell não lê /proc/PID/maps: usa as bibliotecas nativas dentro do APK instalado. */
+    private fun apkLibs(pkg: String): List<String> {
+        val out = RootShell.run(
+            "p=$(pm path $pkg | head -1 | sed 's/package://; s#/[^/]*$##'); ls \"$p\"/lib/*/ 2>/dev/null"
+        )
+        return out.lines().map { it.trim() }.filter { it.endsWith(".so") }.distinct()
+    }
+
     /** Deduz a API gráfica (Vulkan / OpenGL ES) e a engine pelas bibliotecas carregadas. */
     private fun classify(libs: List<String>): String {
         if (libs.isEmpty()) return ""
@@ -76,7 +84,7 @@ class Sampler(private val context: Context) {
         return listOf(api, engine).filter { it.isNotEmpty() }.joinToString(" · ")
     }
 
-    private fun detectApi(pid: String): String {
+    private fun detectApi(pid: String, pkg: String?): String {
         if (pid.isEmpty()) {
             apiPid = ""
             apiText = ""
@@ -89,7 +97,11 @@ class Sampler(private val context: Context) {
         }
         // o jogo carrega a API aos poucos: continua tentando por um tempo
         if ((apiText.isEmpty() || !apiText.contains("Vulkan")) && apiTries < 30) {
-            if (apiText.isEmpty() || apiTries % 5 == 0) apiText = classify(gfxLibs(pid)).ifEmpty { apiText }
+            if (apiText.isEmpty() || apiTries % 5 == 0) {
+                var libs = gfxLibs(pid)
+                if (libs.isEmpty() && pkg != null) libs = apkLibs(pkg)
+                apiText = classify(libs).ifEmpty { apiText }
+            }
             apiTries++
         }
         return apiText
@@ -190,7 +202,11 @@ class Sampler(private val context: Context) {
         sb.append("\nUma leitura (${System.currentTimeMillis() - t1} ms): ok=${one.ok} fps=${one.fps} cpu=${one.cpu}% gpu=${one.gpu}% ")
         sb.append("ram=${one.ramUsedMb}/${one.ramTotalMb}MB cpuMHz=${one.cpuMhz} gpuMHz=${one.gpuMhz}\n")
         val dpid = RootShell.run("pidof $pkg | cut -d' ' -f1").trim()
-        val libs = gfxLibs(dpid)
+        var libs = gfxLibs(dpid)
+        val viaApk = libs.isEmpty()
+        if (viaApk) libs = apkLibs(pkg)
+        sb.append("pid do jogo: ${dpid.ifEmpty { "(não está rodando)" }} | leitura das bibliotecas: ${if (viaApk) "pelo APK (sem acesso ao processo)" else "do processo"}\n")
+        sb.append("gpu stats: ${RootShell.run("dumpsys gpu 2>&1 | grep -i -A8 '$pkg' | head -14").ifBlank { "(vazio)" }}\n")
         sb.append("API gráfica: ${classify(libs).ifEmpty { "não detectada" }}\nBibliotecas: ${libs.joinToString(" ")}\n")
         sb.append("kgsl: ${RootShell.run("ls /sys/class/kgsl/kgsl-3d0 2>&1 | head -30").replace("\n", " ").take(300)}\n")
         sb.append("devfreq: ${RootShell.run("ls /sys/class/devfreq 2>&1").replace("\n", " ").take(200)}\n")
@@ -354,7 +370,7 @@ class Sampler(private val context: Context) {
             lastPid = ""
             lastProcTicks = 0L
         }
-        val api = detectApi(pid)
+        val api = detectApi(pid, pkg)
         val gameRam = (Regex("\\d+").find(part(5))?.value?.toLongOrNull() ?: 0L) / 1024
 
         // frequências
