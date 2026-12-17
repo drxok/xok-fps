@@ -53,7 +53,7 @@ class Sampler(private val context: Context) {
     /** Sem root o shell não lê /proc/PID/maps: usa as bibliotecas nativas dentro do APK instalado. */
     private fun apkLibs(pkg: String): List<String> {
         val out = RootShell.run(
-            "p=$(pm path $pkg | head -1 | sed 's/package://; s#/[^/]*$##'); ls \"$p\"/lib/*/ 2>/dev/null"
+            "p=\$(pm path $pkg | head -1 | sed 's/package://; s#/[^/]*$##'); ls \"\$p\"/lib/*/ 2>/dev/null"
         )
         return out.lines().map { it.trim() }.filter { it.endsWith(".so") }.distinct()
     }
