@@ -84,6 +84,20 @@ class Sampler(private val context: Context) {
         return listOf(api, engine).filter { it.isNotEmpty() }.joinToString(" · ")
     }
 
+    /** Último recurso sem root: procura no logcat do jogo menções a Vulkan / OpenGL ES. */
+    private fun logApi(pid: String): String {
+        if (pid.isEmpty()) return ""
+        val out = RootShell.run("logcat -d -v brief --pid=$pid 2>/dev/null | grep -i -E 'vulkan|opengl es|GLES|Renderer:' | tail -40")
+        val low = out.lowercase()
+        val vk = Regex("vulkan (version|device|api|renderer|physical)|using vulkan|graphics ?api.*vulkan|renderer:.*vulkan|vkcreateinstance").containsMatchIn(low)
+        val gl = Regex("opengl es [0-9]|gles ?[23]|renderer:.*(adreno|mali|powervr)|using opengl").containsMatchIn(low)
+        return when {
+            vk -> "Vulkan (log)"
+            gl -> "OpenGL ES (log)"
+            else -> ""
+        }
+    }
+
     private fun detectApi(pid: String, pkg: String?): String {
         if (pid.isEmpty()) {
             apiPid = ""
@@ -100,7 +114,12 @@ class Sampler(private val context: Context) {
             if (apiText.isEmpty() || apiTries % 5 == 0) {
                 var libs = gfxLibs(pid)
                 if (libs.isEmpty() && pkg != null) libs = apkLibs(pkg)
-                apiText = classify(libs).ifEmpty { apiText }
+                var t = classify(libs)
+                if (!t.contains("Vulkan") && !t.contains("OpenGL")) {
+                    val l = logApi(pid)
+                    if (l.isNotEmpty()) t = listOf(l, t).filter { it.isNotEmpty() }.joinToString(" · ")
+                }
+                apiText = t.ifEmpty { apiText }
             }
             apiTries++
         }
@@ -206,6 +225,7 @@ class Sampler(private val context: Context) {
         val viaApk = libs.isEmpty()
         if (viaApk) libs = apkLibs(pkg)
         sb.append("pid do jogo: ${dpid.ifEmpty { "(não está rodando)" }} | leitura das bibliotecas: ${if (viaApk) "pelo APK (sem acesso ao processo)" else "do processo"}\n")
+        sb.append("logcat API: ${logApi(dpid).ifEmpty { "(nada)" }}\n")
         sb.append("gpu stats: ${RootShell.run("dumpsys gpu 2>&1 | grep -i -A8 '$pkg' | head -14").ifBlank { "(vazio)" }}\n")
         sb.append("API gráfica: ${classify(libs).ifEmpty { "não detectada" }}\nBibliotecas: ${libs.joinToString(" ")}\n")
         sb.append("kgsl: ${RootShell.run("ls /sys/class/kgsl/kgsl-3d0 2>&1 | head -30").replace("\n", " ").take(300)}\n")
